@@ -1,0 +1,175 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#111;}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+/* =====================================================================
+   /video – Erklärvideo-Vorlage (720x1280 Koordinaten, gerendert in 1080x1920)
+   NUR die Blöcke "KONFIGURATION" und "SZENE" anpassen.
+   Bildzonen:  Titel y 90–300 · Szenenkarte y 330–950 · Untertitel y 975–1240
+   ===================================================================== */
+const W = 720, H = 1280, DPR = 1.5;
+const ctx = document.getElementById('c').getContext('2d');
+const FONT = '"Inter", "DejaVu Sans", sans-serif';
+const ORANGE = '#ff6a2b', GOLD = '#f5c542';
+
+// ============================ KONFIGURATION ============================
+const CFG = {
+  kicker: 'ERKLÄRVIDEO',                       // kleine Zeile über dem Titel
+  title: ['Wie wird eine', '*Tankstelle* gebaut?'], // *Wort* = orange, max. 2 Zeilen, ~16 Zeichen/Zeile
+  intro: ['Am Anfang: eine leere Wiese.'],     // Untertitel vor Schritt 1 (1–2 Zeilen)
+  stepLabel: 'SCHRITT',                        // "SCHRITT 1 VON 5" / "TEIL 1 VON 5"
+  steps: [                                     // 4–6 Schritte, je 3–5 s, lückenlos
+    { a: 2.5, b: 6.5, title: 'Schritt eins', text: 'Kurze Erklärung, Zeile 1\nund Zeile 2 (max. ~38 Zeichen).' },
+    { a: 6.5, b: 10.5, title: 'Schritt zwei', text: 'Noch eine Erklärung.' },
+  ],
+  outro: { at: 10.5, big: ['Fertig!'], small: 'Eine Zeile zum Schluss.' }, // nach dem letzten Schritt
+  duration: 14,                                // Gesamtlänge in Sekunden (outro.at + ~3.5 s)
+  mood: 'major',                               // 'major' = fröhlich, 'minor' = spannend
+  card: true,                                  // true = Szene in abgerundeter Karte (gut für 2D-Querschnitte)
+};
+// ======================================================================
+
+// ---------- Helfer: Zeit & Farbe ----------
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const prog = (t, a, b) => clamp((t - a) / (b - a));           // 0..1 zwischen a und b
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+const easeInOut = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const backOut = x => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }; // "Plopp"
+const lerp = (a, b, k) => a + (b - a) * k;
+function hex(c) { const n = parseInt(c.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function rgb(a) { return `rgb(${a.map(v => Math.round(clamp(v, 0, 255))).join(',')})`; }
+function shade(c, f) { return rgb(hex(c).map(v => v * f)); }
+function mixHex(c1, c2, k) { const a = hex(c1), b = hex(c2); return '#' + a.map((v, i) => Math.round(lerp(v, b[i], k)).toString(16).padStart(2, '0')).join(''); }
+
+// ---------- Helfer: 2D ----------
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function rect(x, y, w, h, c, a = 1) { ctx.globalAlpha = a; ctx.fillStyle = c; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1; }
+function circle(x, y, r, c, a = 1) { ctx.globalAlpha = a; ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
+function label(txt, x, y, size, col, weight = 800, align = 'center') { ctx.font = `${weight} ${size}px ${FONT}`; ctx.fillStyle = col; ctx.textAlign = align; ctx.fillText(txt, x, y); }
+// Punkt entlang eines Pfads [[x,y],...] bei k=0..1
+function pathPoint(pts, k) {
+  const segs = []; let tot = 0;
+  for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); segs.push(l); tot += l; }
+  let d = tot * clamp(k);
+  for (let i = 0; i < segs.length; i++) { if (d <= segs[i]) { const f = d / segs[i]; return [lerp(pts[i][0], pts[i + 1][0], f), lerp(pts[i][1], pts[i + 1][1], f)]; } d -= segs[i]; }
+  return pts[pts.length - 1];
+}
+// einfache Figur, Füße bei (x,y); walk = Phase für Beinbewegung (z. B. t*12), 0 = steht
+function figure(x, y, s = 1, a = 1, walk = 0, opts = {}) {
+  const body = opts.body || '#2a2d35', skin = opts.skin || '#e8c39e';
+  ctx.save(); ctx.globalAlpha *= a; ctx.translate(x, y); ctx.scale(s, s);
+  const sw = Math.sin(walk) * 5;
+  ctx.strokeStyle = '#1c1e24'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(-sw, 0); ctx.moveTo(0, -14); ctx.lineTo(sw, 0); ctx.stroke();
+  ctx.fillStyle = body; rr(-7, -34, 14, 22, 6); ctx.fill();
+  ctx.fillStyle = skin; ctx.beginPath(); ctx.arc(0, -41, 7, 0, Math.PI * 2); ctx.fill();
+  if (opts.hat !== false) { ctx.fillStyle = opts.hatColor || body; ctx.beginPath(); ctx.arc(0, -43, 7.5, Math.PI, 0); ctx.fill(); }
+  if (opts.lamp) { ctx.fillStyle = '#ffe27a'; ctx.beginPath(); ctx.arc(5, -45, 2.6, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+
+// ---------- Helfer: Isometrie (für Bauwerke, Städte, Maschinen) ----------
+// Einheiten: 1 = S Pixel. Sichtbare Seiten: oben, links (y+d), rechts (x+w).
+// Zeichenreihenfolge: von hinten (kleines x+y) nach vorne (großes x+y), Höheres zuletzt.
+const S = 38, CS = Math.cos(Math.PI / 6);
+let OX = 344, OY = 520;  // Bildschirmposition von (0,0,0) – bei Bedarf anpassen
+function P(x, y, z) { return [OX + (x - y) * CS * S, OY + (x + y) * 0.5 * S - z * S]; }
+function poly(pts, fill, alpha = 1) { ctx.globalAlpha = alpha; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1; }
+function box(x, y, z, w, d, h, col, alpha = 1) {
+  if (h <= 0.001) return;
+  poly([P(x, y + d, z), P(x + w, y + d, z), P(x + w, y + d, z + h), P(x, y + d, z + h)], shade(col, 0.82), alpha);
+  poly([P(x + w, y, z), P(x + w, y + d, z), P(x + w, y + d, z + h), P(x + w, y, z + h)], shade(col, 0.64), alpha);
+  poly([P(x, y, z + h), P(x + w, y, z + h), P(x + w, y + d, z + h), P(x, y + d, z + h)], shade(col, 1.0), alpha);
+}
+function yRect(Y, x0, x1, z0, z1, col, alpha = 1) { poly([P(x0, Y, z0), P(x1, Y, z0), P(x1, Y, z1), P(x0, Y, z1)], col, alpha); } // Fenster/Streifen auf linker Seite
+function xRect(X, y0, y1, z0, z1, col, alpha = 1) { poly([P(X, y0, z0), P(X, y1, z0), P(X, y1, z1), P(X, y0, z1)], col, alpha); } // auf rechter Seite
+function yText(Y, x0, zTop, txt, size, col, alpha = 1, widthUnits = null) { // Text auf linker Seite (Schilder)
+  const o = P(x0, Y, zTop); ctx.save(); ctx.translate(o[0], o[1]); ctx.transform(CS * S / 100, 0.5 * S / 100, 0, S / 100, 0, 0);
+  ctx.globalAlpha = alpha; ctx.fillStyle = col; ctx.font = `800 ${size}px ${FONT}`; ctx.textBaseline = 'top';
+  if (widthUnits) { ctx.textAlign = 'center'; ctx.fillText(txt, widthUnits * 50, 0); } else ctx.fillText(txt, 0, 0);
+  ctx.restore();
+}
+
+// ================================ SZENE ================================
+// Zeichne hier alles für Zeitpunkt t (Sekunden). Alles muss allein aus t berechnet
+// werden (kein Zufall, kein Zustand), damit jedes Bild reproduzierbar ist.
+// Typisches Muster:  const k = easeOut(prog(t, 3.0, 4.2));  if (k > 0) box(..., h * k, ...)
+function drawScene(t) {
+  // Beispiel: Boden + wachsender Block
+  box(0, 0, -0.5, 10, 9, 0.5, '#4f8f4c', easeOut(prog(t, 0.2, 1.4)));
+  const k = easeOut(prog(t, 3, 5));
+  box(3, 3, 0, 3, 3, 2.5 * k, '#eef0f3');
+}
+// ======================================================================
+
+// ---------- UI (nicht ändern) ----------
+function drawTitleLine(line, y) {
+  ctx.font = `800 52px ${FONT}`;
+  const parts = line.split('*').map((p, i) => ({ p, hi: i % 2 === 1 })).filter(o => o.p.length);
+  const total = parts.reduce((s, o) => s + ctx.measureText(o.p).width, 0);
+  let x = W / 2 - total / 2; ctx.textAlign = 'left';
+  for (const o of parts) { ctx.fillStyle = o.hi ? ORANGE : '#ffffff'; ctx.fillText(o.p, x, y); x += ctx.measureText(o.p).width; }
+}
+function caption(lines, y0, big = 44) {
+  ctx.textAlign = 'center';
+  lines.forEach((ln, i) => label(ln, W / 2, y0 + i * (big + 6), big, '#ffffff'));
+}
+function drawUI(t) {
+  const hIn = easeOut(prog(t, 0, 0.8));
+  ctx.save(); ctx.globalAlpha = hIn; ctx.translate(0, (1 - hIn) * 20);
+  ctx.letterSpacing = '4px'; label(CFG.kicker, W / 2, 118, 19, 'rgba(255,255,255,0.55)', 700); ctx.letterSpacing = '0px';
+  CFG.title.forEach((ln, i) => drawTitleLine(ln, 188 + i * 60));
+  ctx.restore();
+  const n = CFG.steps.length, segW = Math.min(74, (W - 120 - (n - 1) * 10) / n), gap = 10, total = n * segW + (n - 1) * gap;
+  let sx = (W - total) / 2; ctx.globalAlpha = hIn;
+  CFG.steps.forEach(s => { const p = prog(t, s.a, s.b); rr(sx, 290, segW, 7, 3.5); ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fill(); if (p > 0) { rr(sx, 290, Math.max(7, segW * p), 7, 3.5); ctx.fillStyle = ORANGE; ctx.fill(); } sx += segW + gap; });
+  ctx.globalAlpha = 1;
+  const cur = CFG.steps.findIndex(s => t >= s.a && t < s.b);
+  if (cur >= 0) {
+    const s = CFG.steps[cur];
+    const al = Math.min(easeOut(prog(t, s.a, s.a + 0.4)), 1 - prog(t, s.b - 0.3, s.b));
+    ctx.save(); ctx.globalAlpha = al; ctx.translate(0, (1 - easeOut(prog(t, s.a, s.a + 0.4))) * 24);
+    ctx.font = `800 20px ${FONT}`; const lab = `${CFG.stepLabel} ${cur + 1} VON ${n}`; const lw = ctx.measureText(lab).width + 36;
+    rr(W / 2 - lw / 2, 985, lw, 40, 20); ctx.fillStyle = ORANGE; ctx.fill();
+    label(lab, W / 2, 1012, 20, '#fff');
+    label(s.title, W / 2, 1083, 44, '#fff');
+    s.text.split('\n').forEach((ln, i) => label(ln, W / 2, 1130 + i * 38, 27, 'rgba(255,255,255,0.75)', 500));
+    ctx.restore();
+  }
+  const first = CFG.steps[0].a;
+  if (t < first) {
+    const al = Math.min(easeOut(prog(t, 0.6, 1.2)), 1 - prog(t, first - 0.3, first));
+    ctx.save(); ctx.globalAlpha = al;
+    CFG.intro.forEach((ln, i) => label(ln, W / 2, 1080 + i * 40, 30, 'rgba(255,255,255,0.78)', 500));
+    ctx.restore();
+  }
+  if (t >= CFG.outro.at) {
+    const k = easeOut(prog(t, CFG.outro.at + 0.1, CFG.outro.at + 0.8)), sc = 0.9 + 0.1 * backOut(prog(t, CFG.outro.at + 0.1, CFG.outro.at + 0.8));
+    ctx.save(); ctx.globalAlpha = k; ctx.translate(W / 2, 1060); ctx.scale(sc, sc); ctx.translate(-W / 2, -1060);
+    const big = CFG.outro.big.length > 1 ? 42 : 64;
+    CFG.outro.big.forEach((ln, i) => label(ln, W / 2, 1060 + i * (big + 8), big, '#fff'));
+    if (CFG.outro.small) label(CFG.outro.small, W / 2, 1060 + CFG.outro.big.length * (big + 8) + 6, 28, ORANGE, 600);
+    ctx.restore();
+  }
+  const fo = prog(t, CFG.duration - 0.6, CFG.duration);
+  if (fo > 0) { ctx.fillStyle = `rgba(16,17,21,${fo})`; ctx.fillRect(0, 0, W, H); }
+}
+
+window.renderAt = function (t) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.globalAlpha = 1;
+  const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#1b1d24'); bg.addColorStop(1, '#0f1014');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  ctx.save();
+  if (CFG.card) { ctx.globalAlpha = easeOut(prog(t, 0.2, 1.3)); rr(20, 330, W - 40, 620, 26); ctx.clip(); ctx.fillStyle = '#23262e'; ctx.fillRect(20, 330, W - 40, 620); }
+  drawScene(t);
+  ctx.restore(); ctx.globalAlpha = 1;
+  drawUI(t);
+};
+window.DURATION = CFG.duration;
+window.MUSIC = { mood: CFG.mood, hits: [...CFG.steps.map(s => s.a), CFG.outro.at] };
+document.fonts.load(`800 50px Inter`).then(() => { window.ready = true; renderAt(0); });
+</script>
+</body></html>
