@@ -1,0 +1,302 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#111;}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+const W = 720, H = 1280, DPR = 1.5;
+const ctx = document.getElementById('c').getContext('2d');
+const FONT = '"Inter", "DejaVu Sans", sans-serif';
+const ORANGE = '#ff6a2b', GOLD = '#f5c542';
+
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+const easeInOut = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const backOut = x => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const lerp = (a, b, k) => a + (b - a) * k;
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function rect(x, y, w, h, c, a = 1) { ctx.globalAlpha = a; ctx.fillStyle = c; ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1; }
+
+const STEPS = [
+  { a: 3, b: 7, title: 'Das Ziel', text: 'Nizza, Juli 1976: Unter einer großen Bank\nliegt ein Tresorraum voller Schließfächer.' },
+  { a: 7, b: 11, title: 'Durch die Kanalisation', text: 'Die Bande kommt nicht durch die Tür –\nsondern von unten, durch die Abwasserkanäle.' },
+  { a: 11, b: 15, title: 'Der Tunnel', text: 'Über Wochen graben sie heimlich\neinen Tunnel bis zur Tresorwand.' },
+  { a: 15, b: 19.5, title: 'Im Tresorraum', text: 'Am langen Wochenende um den 14. Juli\nöffnen sie Hunderte Schließfächer.' },
+  { a: 19.5, b: 23.5, title: 'Die Botschaft', text: 'An der Wand hinterlassen sie:\n„Ohne Waffen, ohne Hass, ohne Gewalt.“' },
+  { a: 23.5, b: 29, title: 'Die Flucht', text: 'Anführer Albert Spaggiari wird gefasst –\nund springt 1977 beim Richter aus dem Fenster.' },
+];
+
+// ---------- scene A: cross-section ----------
+const GROUND = 540;
+const SEWER_Y = 850, SEWER_X1 = 300;
+const VAULT = { x: 430, y: 640, w: 230, h: 170 };
+const TUN = [[300, 850], [350, 830], [395, 790], [432, 760]];
+
+function pathPoint(pts, k) {
+  const segs = []; let tot = 0;
+  for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); segs.push(l); tot += l; }
+  let d = tot * clamp(k);
+  for (let i = 0; i < segs.length; i++) { if (d <= segs[i]) { const f = d / segs[i]; return [lerp(pts[i][0], pts[i + 1][0], f), lerp(pts[i][1], pts[i + 1][1], f)]; } d -= segs[i]; }
+  return pts[pts.length - 1];
+}
+function figure(x, y, s = 1, a = 1, walk = 0, lamp = true) {
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(x, y); ctx.scale(s, s);
+  const sw = Math.sin(walk) * 5;
+  ctx.strokeStyle = '#1c1e24'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(-sw, 0); ctx.moveTo(0, -14); ctx.lineTo(sw, 0); ctx.stroke();
+  ctx.fillStyle = '#2a2d35'; rr(-7, -34, 14, 22, 6); ctx.fill();
+  ctx.fillStyle = '#e8c39e'; ctx.beginPath(); ctx.arc(0, -41, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2a2d35'; ctx.beginPath(); ctx.arc(0, -43, 7.5, Math.PI, 0); ctx.fill();
+  if (lamp) {
+    ctx.fillStyle = '#ffe27a'; ctx.beginPath(); ctx.arc(5, -45, 2.6, 0, Math.PI * 2); ctx.fill();
+    const g = ctx.createRadialGradient(18, -44, 0, 18, -44, 26); g.addColorStop(0, 'rgba(255,226,122,0.45)'); g.addColorStop(1, 'rgba(255,226,122,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(18, -44, 26, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function sceneA(t) {
+  // sky band
+  const sky = ctx.createLinearGradient(0, 330, 0, GROUND); sky.addColorStop(0, '#22324f'); sky.addColorStop(1, '#3b4f73');
+  ctx.fillStyle = sky; ctx.fillRect(0, 330, W, GROUND - 330);
+  // moon
+  ctx.fillStyle = 'rgba(255,240,200,0.9)'; ctx.beginPath(); ctx.arc(90, 385, 18, 0, Math.PI * 2); ctx.fill();
+  // palm tree
+  ctx.strokeStyle = '#6b4b32'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(180, GROUND); ctx.quadraticCurveTo(170, 470, 190, 420); ctx.stroke();
+  ctx.strokeStyle = '#3f8a4f'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+  for (const [dx, dy] of [[-45, 15], [45, 12], [-30, -12], [35, -14], [0, -22]]) { ctx.beginPath(); ctx.moveTo(190, 420); ctx.quadraticCurveTo(190 + dx * 0.5, 420 + dy - 14, 190 + dx, 420 + dy); ctx.stroke(); }
+  // bank building
+  rect(400, 380, 290, GROUND - 380, '#d9cfbf');
+  rect(400, 380, 290, 16, '#bfb29e');
+  for (let i = 0; i < 4; i++) rect(425 + i * 66, 420, 40, 48, '#ffd88a', 0.85);
+  rect(520, 490, 50, 50, '#6d5a45');
+  for (let i = 0; i < 5; i++) rect(410 + i * 62, 476, 10, 64, '#c8bca8');
+  ctx.fillStyle = '#4a4033'; ctx.font = `800 18px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('BANK', 545, 410);
+  // street
+  rect(0, GROUND - 6, W, 10, '#5a5f69');
+
+  // earth
+  const earth = ctx.createLinearGradient(0, GROUND, 0, 960); earth.addColorStop(0, '#6e4a31'); earth.addColorStop(1, '#4a3122');
+  ctx.fillStyle = earth; ctx.fillRect(0, GROUND + 4, W, 960 - GROUND - 4);
+  ctx.globalAlpha = 0.18; ctx.fillStyle = '#000';
+  for (let i = 0; i < 40; i++) { const x = (i * 97) % W, y = GROUND + 30 + (i * 53) % 380; ctx.beginPath(); ctx.ellipse(x, y, 8, 4, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.globalAlpha = 1;
+
+  // sewer pipe
+  rr(-20, SEWER_Y - 62, SEWER_X1 + 40, 78, 34); ctx.fillStyle = '#6b7079'; ctx.fill();
+  rr(-14, SEWER_Y - 56, SEWER_X1 + 28, 66, 30); ctx.fillStyle = '#4a4f58'; ctx.fill();
+  ctx.fillStyle = '#3d6b78'; ctx.fillRect(-14, SEWER_Y - 2, SEWER_X1 + 26, 10);
+  ctx.globalAlpha = 0.5; ctx.strokeStyle = '#7fb3c2'; ctx.lineWidth = 2;
+  for (let i = 0; i < 8; i++) { const x = ((i * 50 + t * 30) % 330) - 20; ctx.beginPath(); ctx.moveTo(x, SEWER_Y + 2); ctx.lineTo(x + 18, SEWER_Y + 2); ctx.stroke(); }
+  ctx.globalAlpha = 1;
+  // manhole shaft
+  rect(60, GROUND, 26, SEWER_Y - 62 - GROUND, '#4b4f57');
+  rect(52, GROUND - 6, 42, 8, '#2f3238');
+
+  // tunnel
+  const tk = easeInOut(prog(t, 11.3, 14.5));
+  if (tk > 0) {
+    ctx.save(); ctx.strokeStyle = '#2a1c13'; ctx.lineWidth = 34; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(...TUN[0]);
+    const N = 40; for (let i = 1; i <= N; i++) ctx.lineTo(...pathPoint(TUN, tk * i / N)); ctx.stroke();
+    // wooden props
+    ctx.strokeStyle = '#a77b4f'; ctx.lineWidth = 3;
+    for (let i = 1; i < 5; i++) { const k = i / 5; if (k < tk) { const p = pathPoint(TUN, k); ctx.beginPath(); ctx.moveTo(p[0] - 10, p[1] - 14); ctx.lineTo(p[0] + 10, p[1] + 14); ctx.stroke(); } }
+    ctx.restore();
+    // dust at the tip
+    if (tk < 1) {
+      const p = pathPoint(TUN, tk);
+      for (let i = 0; i < 6; i++) { const a = t * 9 + i; ctx.fillStyle = 'rgba(200,160,110,0.7)'; ctx.beginPath(); ctx.arc(p[0] + Math.cos(a) * 14, p[1] + Math.sin(a * 1.3) * 12, 3, 0, Math.PI * 2); ctx.fill(); }
+    }
+  }
+
+  // vault
+  const glow = prog(t, 3.3, 4.3) * (1 - prog(t, 6.5, 7));
+  if (glow > 0) {
+    const g = ctx.createRadialGradient(VAULT.x + VAULT.w / 2, VAULT.y + VAULT.h / 2, 10, VAULT.x + VAULT.w / 2, VAULT.y + VAULT.h / 2, 190);
+    g.addColorStop(0, `rgba(245,197,66,${0.45 * glow})`); g.addColorStop(1, 'rgba(245,197,66,0)');
+    ctx.fillStyle = g; ctx.fillRect(VAULT.x - 200, VAULT.y - 200, VAULT.w + 400, VAULT.h + 400);
+  }
+  rect(VAULT.x - 16, VAULT.y - 16, VAULT.w + 32, VAULT.h + 32, '#8d939d');
+  rect(VAULT.x, VAULT.y, VAULT.w, VAULT.h, '#3a3f49');
+  // lockers grid
+  const cols = 7, rows = 3, bw = 26, bh = 26, gx = VAULT.x + 26, gy = VAULT.y + 18;
+  let idx = 0;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const x = gx + c * (bw + 3), y = gy + r * (bh + 3);
+    const order = (c * 7 + r * 3) % (rows * cols);
+    const open = easeOut(prog(t, 16.0 + order * 0.1, 16.4 + order * 0.1));
+    rect(x, y, bw, bh, '#a9afb9');
+    if (open > 0) {
+      rect(x + 2, y + 2, bw - 4, bh - 4, '#16181c');
+      ctx.fillStyle = GOLD; ctx.globalAlpha = open; ctx.beginPath(); ctx.arc(x + bw / 2, y + bh / 2 + 3, 4, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+      // door swung open
+      ctx.fillStyle = '#c9ced6'; ctx.fillRect(x - 10 * open, y, 4 + 6 * (1 - open), bh);
+    } else {
+      ctx.fillStyle = '#6f7580'; ctx.beginPath(); ctx.arc(x + bw - 7, y + bh / 2, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+    idx++;
+  }
+  // breach in vault wall
+  const breach = easeOut(prog(t, 14.4, 15.3));
+  if (breach > 0) {
+    ctx.fillStyle = '#2a1c13'; ctx.beginPath(); ctx.arc(VAULT.x - 4, 762, 20 * breach, 0, Math.PI * 2); ctx.fill();
+  }
+  // message on the wall
+  const msg = prog(t, 19.8, 21.6);
+  if (msg > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(20,22,26,0.92)'; ctx.fillRect(VAULT.x + 8, VAULT.y + 108, VAULT.w - 16, 56);
+    ctx.font = `italic 800 19px ${FONT}`; ctx.fillStyle = '#ff5a4d'; ctx.textAlign = 'center';
+    const l1 = 'sans armes, ni haine,', l2 = 'ni violence';
+    const n = Math.floor((l1.length + l2.length) * msg);
+    ctx.fillText(l1.slice(0, n), VAULT.x + VAULT.w / 2, VAULT.y + 132);
+    if (n > l1.length) ctx.fillText(l2.slice(0, n - l1.length), VAULT.x + VAULT.w / 2, VAULT.y + 155);
+    ctx.restore();
+  }
+
+  // figures
+  for (let i = 0; i < 3; i++) {
+    // walk through sewer: from manhole down then along pipe
+    const w = prog(t, 7.4 + i * 0.5, 10.6 + i * 0.2);
+    let x, y, a = 1;
+    if (t < 7.4 + i * 0.5) continue;
+    if (t < 15.2) {
+      x = lerp(73, 270 - i * 34, easeInOut(w)); y = SEWER_Y - 4;
+    } else {
+      const k = easeInOut(prog(t, 15.2 + i * 0.3, 16.4 + i * 0.3));
+      const p = pathPoint([[270 - i * 34, SEWER_Y - 4], ...TUN.slice(1), [VAULT.x + 30 + i * 60, VAULT.y + VAULT.h - 2]], k);
+      x = p[0]; y = p[1];
+    }
+    if (t > 18.8) a = 1 - prog(t, 18.8, 19.6);
+    const moving = (t > 7.4 && t < 10.8) || (t > 15.2 && t < 17.2);
+    figure(x, y, 0.95, a * clamp(prog(t, 7.4 + i * 0.5, 7.8 + i * 0.5)), moving ? t * 12 + i : 0);
+    // digging figure during tunnel
+  }
+  if (t > 11.2 && t < 14.6) {
+    const p = pathPoint(TUN, easeInOut(prog(t, 11.3, 14.5)) * 0.96);
+    figure(p[0] - 6, p[1] + 14, 0.75, 1, t * 14);
+  }
+}
+
+// ---------- scene B: escape ----------
+function sceneB(t) {
+  const sky = ctx.createLinearGradient(0, 330, 0, 930); sky.addColorStop(0, '#8fb7d9'); sky.addColorStop(1, '#d9e6ef');
+  ctx.fillStyle = sky; ctx.fillRect(0, 330, W, 600);
+  // building (courthouse)
+  rect(120, 380, 480, 470, '#e6dccb');
+  rect(100, 360, 520, 26, '#c9bba4');
+  ctx.fillStyle = '#4a4033'; ctx.font = `800 20px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('JUSTIZPALAST', 360, 380);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) {
+    const x = 160 + c * 110, y = 420 + r * 130;
+    rect(x, y, 60, 80, '#5d7c99');
+    rect(x, y, 60, 6, '#c9bba4');
+  }
+  // street
+  rect(0, 850, W, 80, '#5a5f69');
+  for (let x = 20; x < W; x += 90) rect(x, 888, 46, 5, '#e9e9e9');
+  // awning below the window
+  rect(380, 750, 110, 14, '#b84a3a');
+  // target window (row 1 col 2): x=380,y=550
+  const wx = 380, wy = 550;
+  const open = easeOut(prog(t, 24.2, 24.7));
+  rect(wx, wy, 60, 80, '#2d3f52');
+  ctx.fillStyle = '#9bb6cf'; ctx.fillRect(wx, wy, 30 - 26 * open, 80); ctx.fillRect(wx + 30 + 26 * open, wy, 30 - 26 * open, 80);
+  // jump trajectory
+  const j = prog(t, 24.8, 25.9);
+  let fx, fy;
+  if (t < 24.8) { fx = wx + 30; fy = wy + 78; }
+  else if (t < 25.9) { const k = j; fx = lerp(wx + 30, 520, k); fy = lerp(wy + 78, 850, k) - Math.sin(k * Math.PI) * 60; }
+  else { fx = 520; fy = 850; }
+  // motorbike
+  const bikeK = easeInOut(prog(t, 26.1, 28.4));
+  const bx = lerp(520, 900, bikeK) - (t < 25.2 ? (1 - easeOut(prog(t, 24.0, 25.2))) * 400 : 0);
+  ctx.save(); ctx.translate(bx, 850);
+  ctx.fillStyle = '#1c1e24';
+  ctx.beginPath(); ctx.arc(-28, -14, 14, 0, Math.PI * 2); ctx.arc(30, -14, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#c2332b'; rr(-30, -38, 64, 18, 8); ctx.fill();
+  ctx.fillStyle = '#9aa1ab'; ctx.fillRect(22, -50, 4, 16);
+  // driver
+  figure(-6, -30, 0.8, 1, 0, false);
+  ctx.restore();
+  if (t < 26.1) figure(fx, fy, 0.9, 1, t * 10, false);
+  else { ctx.save(); figure(bx - 30, 820, 0.8, 1, 0, false); ctx.restore(); }
+  // motion lines
+  if (bikeK > 0 && bikeK < 1) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 3;
+    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(bx - 60 - i * 8, 815 + i * 12); ctx.lineTo(bx - 110 - i * 8, 815 + i * 12); ctx.stroke(); }
+  }
+}
+
+// ---------- UI ----------
+function drawUI(t) {
+  const hIn = easeOut(prog(t, 0, 0.8));
+  ctx.save(); ctx.globalAlpha = hIn; ctx.translate(0, (1 - hIn) * 20); ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.font = `700 19px ${FONT}`; ctx.letterSpacing = '4px';
+  ctx.fillText('BERÜHMTE BANKÜBERFÄLLE', W / 2, 118); ctx.letterSpacing = '0px';
+  ctx.font = `800 54px ${FONT}`;
+  ctx.fillStyle = '#ffffff'; ctx.fillText('Der Coup von', W / 2, 190);
+  ctx.fillStyle = ORANGE; ctx.fillText('Nizza 1976', W / 2, 252);
+  ctx.restore();
+  const segW = 74, gap = 10, total = STEPS.length * segW + (STEPS.length - 1) * gap; let sx = (W - total) / 2;
+  ctx.globalAlpha = hIn;
+  STEPS.forEach(s => { const p = prog(t, s.a, s.b); rr(sx, 290, segW, 7, 3.5); ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fill(); if (p > 0) { rr(sx, 290, Math.max(7, segW * p), 7, 3.5); ctx.fillStyle = ORANGE; ctx.fill(); } sx += segW + gap; });
+  ctx.globalAlpha = 1;
+
+  const cur = STEPS.findIndex(s => t >= s.a && t < s.b);
+  if (cur >= 0) {
+    const s = STEPS[cur];
+    const al = Math.min(easeOut(prog(t, s.a, s.a + 0.4)), 1 - prog(t, s.b - 0.3, s.b));
+    const dy = (1 - easeOut(prog(t, s.a, s.a + 0.4))) * 24;
+    ctx.save(); ctx.globalAlpha = al; ctx.translate(0, dy); ctx.textAlign = 'center';
+    ctx.font = `800 20px ${FONT}`; const label = `TEIL ${cur + 1} VON ${STEPS.length}`; const lw = ctx.measureText(label).width + 36;
+    rr(W / 2 - lw / 2, 985, lw, 40, 20); ctx.fillStyle = ORANGE; ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(label, W / 2, 1012);
+    ctx.font = `800 44px ${FONT}`; ctx.fillText(s.title, W / 2, 1083);
+    ctx.font = `500 27px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    s.text.split('\n').forEach((ln, i) => ctx.fillText(ln, W / 2, 1130 + i * 38));
+    ctx.restore();
+  }
+  if (t < 3) {
+    const al = Math.min(easeOut(prog(t, 0.6, 1.2)), 1 - prog(t, 2.7, 3));
+    ctx.save(); ctx.globalAlpha = al; ctx.textAlign = 'center'; ctx.font = `500 30px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    ctx.fillText('Einer der bekanntesten Banküberfälle', W / 2, 1075);
+    ctx.fillText('der Geschichte – ganz ohne Gewalt.', W / 2, 1115);
+    ctx.restore();
+  }
+  if (t >= 29) {
+    const k = easeOut(prog(t, 29.1, 29.8));
+    ctx.save(); ctx.globalAlpha = k; ctx.textAlign = 'center';
+    ctx.font = `800 40px ${FONT}`; ctx.fillStyle = '#fff';
+    ctx.fillText('Spaggiari wurde nie', W / 2, 1050); ctx.fillText('wieder gefasst.', W / 2, 1100);
+    ctx.font = `500 27px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillText('Der Großteil der Beute blieb verschwunden.', W / 2, 1155);
+    ctx.restore();
+  }
+  const fo = prog(t, 32.3, 33);
+  if (fo > 0) { ctx.fillStyle = `rgba(16,17,21,${fo})`; ctx.fillRect(0, 0, W, H); }
+}
+
+window.renderAt = function (t) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#1b1d24'); bg.addColorStop(1, '#0f1014');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  // scene frame (rounded card)
+  const intro = easeOut(prog(t, 0.2, 1.3));
+  ctx.save();
+  ctx.globalAlpha = intro;
+  rr(20, 330, W - 40, 620, 26); ctx.clip();
+  const zoom = lerp(1.06, 1.0, easeOut(prog(t, 0, 3)));
+  ctx.translate(360, 640); ctx.scale(zoom, zoom); ctx.translate(-360, -640);
+  const sw = prog(t, 23.4, 24.0);
+  if (sw < 1) sceneA(t);
+  if (sw > 0) { ctx.globalAlpha = sw * intro; ctx.fillStyle = '#000'; sceneB(t); }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  drawUI(t);
+};
+window.DURATION = 33;
+document.fonts.load(`800 50px Inter`).then(() => { window.ready = true; renderAt(0); });
+</script>
+</body></html>
