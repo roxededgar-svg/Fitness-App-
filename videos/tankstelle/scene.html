@@ -1,0 +1,431 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#111;}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+const W = 720, H = 1280, DPR = 1.5;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const FONT = '"Inter", "DejaVu Sans", sans-serif';
+const ORANGE = '#ff6a2b';
+
+// ---------- helpers ----------
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+const easeInOut = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+const backOut = x => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const lerp = (a, b, k) => a + (b - a) * k;
+
+function hex(c) { const n = parseInt(c.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function rgb(a) { return `rgb(${a.map(v => Math.round(clamp(v, 0, 255))).join(',')})`; }
+function shade(c, f) { return rgb(hex(c).map(v => v * f)); }
+function mix(c1, c2, k) { const a = hex(c1), b = hex(c2); return rgb(a.map((v, i) => lerp(v, b[i], k))); }
+function mixHex(c1, c2, k) { const a = hex(c1), b = hex(c2); return '#' + a.map((v, i) => Math.round(lerp(v, b[i], k)).toString(16).padStart(2, '0')).join(''); }
+
+// isometric projection
+const S = 38, CS = Math.cos(Math.PI / 6);
+const OX = 344, OY = 520;
+function P(x, y, z) { return [OX + (x - y) * CS * S, OY + (x + y) * 0.5 * S - z * S]; }
+
+function poly(pts, fill, alpha = 1) {
+  ctx.globalAlpha = alpha;
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  ctx.globalAlpha = 1;
+}
+function box(x, y, z, w, d, h, col, alpha = 1) {
+  if (h <= 0.001) return;
+  poly([P(x, y + d, z), P(x + w, y + d, z), P(x + w, y + d, z + h), P(x, y + d, z + h)], shade(col, 0.82), alpha);
+  poly([P(x + w, y, z), P(x + w, y + d, z), P(x + w, y + d, z + h), P(x + w, y, z + h)], shade(col, 0.64), alpha);
+  poly([P(x, y, z + h), P(x + w, y, z + h), P(x + w, y + d, z + h), P(x, y + d, z + h)], shade(col, 1.0), alpha);
+}
+// rectangle on a y-face (plane y=Y), u along x, v along z
+function yRect(Y, x0, x1, z0, z1, col, alpha = 1) { poly([P(x0, Y, z0), P(x1, Y, z0), P(x1, Y, z1), P(x0, Y, z1)], col, alpha); }
+// rectangle on an x-face (plane x=X), u along y
+function xRect(X, y0, y1, z0, z1, col, alpha = 1) { poly([P(X, y0, z0), P(X, y1, z0), P(X, y1, z1), P(X, y0, z1)], col, alpha); }
+
+// text drawn onto a y-face
+function yText(Y, x0, zTop, txt, size, col, alpha = 1, widthUnits = null) {
+  const o = P(x0, Y, zTop);
+  ctx.save();
+  ctx.translate(o[0], o[1]);
+  ctx.transform(CS * S / 100, 0.5 * S / 100, 0, S / 100, 0, 0);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = col; ctx.font = `800 ${size}px ${FONT}`;
+  ctx.textBaseline = 'top';
+  if (widthUnits) { ctx.textAlign = 'center'; ctx.fillText(txt, widthUnits * 50, 0); }
+  else ctx.fillText(txt, 0, 0);
+  ctx.restore();
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+// ---------- timeline ----------
+const T = {
+  s1: [2.5, 6.5], s2: [6.5, 10], s3: [10, 13.5], s4: [13.5, 16.5], s5: [16.5, 19.5], s6: [19.5, 22.5], s7: [22.5, 27]
+};
+const STEPS = [
+  { k: 's1', title: 'Baugrube ausheben', text: 'Ein Bagger gräbt ein großes Loch –\nhier kommen später die Tanks hinein.' },
+  { k: 's2', title: 'Tanks einsetzen', text: 'Riesige Tanks für Benzin und Diesel.\nSie sind doppelwandig – gegen Lecks.' },
+  { k: 's3', title: 'Zuschütten & betonieren', text: 'Die Grube wird verfüllt. Darüber kommt\neine dichte Betonfläche für den Boden.' },
+  { k: 's4', title: 'Shop bauen', text: 'Hier sind Kasse, Getränke und Snacks.' },
+  { k: 's5', title: 'Großes Dach', text: 'Das Dach schützt beim Tanken\nvor Regen und Sonne.' },
+  { k: 's6', title: 'Zapfsäulen anschließen', text: 'Leitungen unter dem Boden pumpen\nden Kraftstoff aus den Tanks nach oben.' },
+];
+
+// ---------- colors ----------
+const GRASS = '#4f8f4c', DIRT = '#7a4f33', SAND = '#c9a26b', CONCRETE = '#b8bdc6', ASPHALT = '#3a3e47';
+
+// pit geometry
+const PX0 = 1, PX1 = 4, PY0 = 1, PY1 = 4, PD = 1.7;
+
+function drawScene(t) {
+  // --- state ---
+  const dig = easeInOut(prog(t, 3.0, 6.2));
+  const depth = PD * dig;
+  const fill = easeInOut(prog(t, 10.1, 11.9));
+  const fillZ = -depth + depth * fill;
+  const concrete = easeInOut(prog(t, 11.8, 13.2));
+  const intro = easeOut(prog(t, 0.2, 1.4));
+
+  // shadow / glow under lot
+  const c0 = P(5, 4.5, -0.5);
+  const g = ctx.createRadialGradient(c0[0], c0[1] + 30, 10, c0[0], c0[1] + 30, 420);
+  g.addColorStop(0, 'rgba(255,140,80,0.16)'); g.addColorStop(1, 'rgba(255,140,80,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 200, W, 1000);
+
+  // --- ground slab ---
+  const top = mixHex(GRASS, CONCRETE, concrete);
+  box(0, 0, -0.5, 10, 9, 0.5, top, intro);
+  // side faces in dirt colour (overdraw)
+  poly([P(0, 9, -0.5), P(10, 9, -0.5), P(10, 9, 0), P(0, 9, 0)], shade(DIRT, 0.82), intro);
+  poly([P(10, 0, -0.5), P(10, 9, -0.5), P(10, 9, 0), P(10, 0, 0)], shade(DIRT, 0.64), intro);
+  // grass rim stays as thin edge after concrete
+  if (concrete > 0) {
+    poly([P(0, 8.75, 0), P(10, 8.75, 0), P(10, 9, 0), P(0, 9, 0)], GRASS, concrete);
+    poly([P(9.75, 0, 0), P(10, 0, 0), P(10, 9, 0), P(9.75, 9, 0)], GRASS, concrete);
+  }
+
+  // concrete joint lines
+  if (concrete > 0) {
+    ctx.globalAlpha = concrete * 0.35; ctx.strokeStyle = '#8d939d'; ctx.lineWidth = 1;
+    for (let i = 2; i < 10; i += 2) { const a = P(i, 0, 0), b = P(i, 8.75, 0); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
+    for (let j = 2; j < 9; j += 2) { const a = P(0, j, 0), b = P(9.75, j, 0); ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+
+  // road on the right side
+  const road = easeOut(prog(t, 12.4, 13.4));
+  if (road > 0) {
+    box(10, -0.4, -0.5, 1.8, 9.4, 0.48, ASPHALT, road);
+    for (let y = 0; y < 9; y += 1.4) poly([P(10.85, y, -0.019), P(10.95, y, -0.019), P(10.95, y + 0.7, -0.019), P(10.85, y + 0.7, -0.019)], '#e9e9e9', road);
+  }
+
+  // --- pit group (clipped) ---
+  if (depth > 0.01 && fill < 1) {
+    const A = P(PX0, PY0, 0), B = P(PX1, PY0, 0), C = P(PX1, PY1, 0), D = P(PX0, PY1, 0);
+    ctx.save();
+    ctx.beginPath(); ctx.moveTo(...D); ctx.lineTo(...C); ctx.lineTo(...B); ctx.lineTo(B[0], -2000); ctx.lineTo(D[0], -2000); ctx.closePath(); ctx.clip();
+    poly([A, B, C, D], shade(DIRT, 0.5));
+    // floor
+    poly([P(PX0, PY0, -depth), P(PX1, PY0, -depth), P(PX1, PY1, -depth), P(PX0, PY1, -depth)], shade(DIRT, 0.75));
+    // back walls
+    poly([P(PX0, PY0, -depth), P(PX0, PY1, -depth), P(PX0, PY1, 0), P(PX0, PY0, 0)], shade(DIRT, 0.6));
+    poly([P(PX0, PY0, -depth), P(PX1, PY0, -depth), P(PX1, PY0, 0), P(PX0, PY0, 0)], shade(DIRT, 0.9));
+    drawTanks(t, depth);
+    if (fill > 0) poly([P(PX0, PY0, fillZ), P(PX1, PY0, fillZ), P(PX1, PY1, fillZ), P(PX0, PY1, fillZ)], SAND);
+    ctx.restore();
+  }
+  if (fill >= 1 && concrete < 1) {
+    poly([P(PX0, PY0, 0), P(PX1, PY0, 0), P(PX1, PY1, 0), P(PX0, PY1, 0)], SAND, 1 - concrete);
+  }
+  // tank lids
+  if (concrete > 0.5) {
+    const a = (concrete - 0.5) * 2;
+    for (const [lx, ly] of [[2.5, 1.8], [2.5, 3.0]]) {
+      const p = P(lx, ly, 0); ctx.globalAlpha = a; ctx.fillStyle = '#5d636d';
+      ctx.beginPath(); ctx.ellipse(p[0], p[1], 0.32 * S * 1.1, 0.32 * S * 0.62, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = ORANGE; ctx.beginPath(); ctx.ellipse(p[0], p[1], 0.16 * S * 1.1, 0.16 * S * 0.62, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // dirt pile
+  const pile = dig * (1 - easeInOut(prog(t, 10.1, 11.9)));
+  if (pile > 0.02) {
+    const cx = 6.6, cy = 5.9, r = 1.25 * pile, hh = 1.7 * pile;
+    const ap = P(cx, cy, hh);
+    const q = [P(cx - r, cy - r, 0), P(cx + r, cy - r, 0), P(cx + r, cy + r, 0), P(cx - r, cy + r, 0)];
+    poly([ap, q[0], q[1]], shade(DIRT, 0.8)); poly([ap, q[3], q[0]], shade(DIRT, 1.15));
+    poly([ap, q[3], q[2]], shade(DIRT, 1.0)); poly([ap, q[1], q[2]], shade(DIRT, 0.7));
+  }
+
+  // pipes (step 6)
+  const pipe = prog(t, 20.6, 22.0), pipeFade = 1 - prog(t, 22.2, 22.9);
+  if (pipe > 0 && pipeFade > 0) {
+    ctx.save(); ctx.strokeStyle = ORANGE; ctx.lineWidth = 4; ctx.setLineDash([8, 7]); ctx.lineDashOffset = -t * 40;
+    ctx.globalAlpha = pipeFade;
+    for (const [a, b] of [[[2.5, 1.8], [3.6, 5.2]], [[2.5, 3.0], [3.6, 7.6]]]) {
+      const mid = [a[0], b[1]];
+      const pts = [a, mid, b];
+      const total = Math.abs(mid[1] - a[1]) + Math.abs(b[0] - mid[0]);
+      let left = total * pipe;
+      ctx.beginPath(); ctx.moveTo(...P(a[0], a[1], 0));
+      const l1 = Math.abs(mid[1] - a[1]);
+      if (left <= l1) ctx.lineTo(...P(a[0], a[1] + left, 0));
+      else { ctx.lineTo(...P(mid[0], mid[1], 0)); ctx.lineTo(...P(mid[0] + (left - l1), mid[1], 0)); }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // excavator
+  const exIn = easeOut(prog(t, 2.5, 3.2)), exOut = easeInOut(prog(t, 6.0, 6.7));
+  if (exIn > 0 && exOut < 1) {
+    const dx = (1 - exIn) * 6 + exOut * 7;
+    const al = exOut > 0 ? 1 - exOut : 1;
+    box(4.5 + dx, 1.7, 0, 1.4, 1.0, 0.28, '#2d2f35', al);
+    box(4.6 + dx, 1.8, 0.28, 1.2, 0.8, 0.5, '#f2b632', al);
+    box(5.2 + dx, 1.85, 0.78, 0.55, 0.65, 0.55, '#f2b632', al);
+    yRect(2.5, 5.28 + dx, 5.68 + dx, 0.88, 1.25, '#9fd3f2', al);
+    // arm
+    const ph = Math.sin(t * 5);
+    const bucket = [3.0 + 0.5 * ph + dx * 0, 2.5, -depth * 0.75 + 0.35 * (1 + Math.cos(t * 5))];
+    const s0 = P(4.9 + dx, 2.2, 0.75), el = P(4.3 + dx * 0.9, 2.2, 1.95), bk = P(bucket[0] + dx, bucket[1], bucket[2]);
+    ctx.globalAlpha = al; ctx.strokeStyle = '#e0a21f'; ctx.lineCap = 'round';
+    ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(...s0); ctx.lineTo(...el); ctx.stroke();
+    ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(...el); ctx.lineTo(...bk); ctx.stroke();
+    ctx.fillStyle = '#2d2f35'; ctx.beginPath(); ctx.arc(bk[0], bk[1], 7, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // --- shop ---
+  const shopH = 2.0 * easeOut(prog(t, 13.6, 15.4));
+  const shopDeco = easeOut(prog(t, 15.2, 16.2));
+  if (shopH > 0) {
+    // scaffold-ish lines while building
+    box(6.3, 0.6, 0, 3.3, 3.0, shopH, '#eef0f3');
+    if (shopDeco > 0) {
+      yRect(3.6, 6.3, 9.6, 1.55, 1.82, ORANGE, shopDeco);
+      xRect(9.6, 0.6, 3.6, 1.55, 1.82, shade(ORANGE, 0.78), shopDeco);
+      yRect(3.6, 6.6, 8.3, 0.3, 1.3, '#79c2ee', shopDeco);
+      yRect(3.6, 6.6, 8.3, 0.3, 0.38, '#5fa6d1', shopDeco);
+      yRect(3.6, 8.6, 9.3, 0.0, 1.3, '#3f88bf', shopDeco);
+      xRect(9.6, 1.0, 2.2, 0.55, 1.3, '#5fa6d1', shopDeco);
+      // roof edge
+      poly([P(6.3, 0.6, 2.0), P(9.6, 0.6, 2.0), P(9.6, 3.6, 2.0), P(6.3, 3.6, 2.0)], '#d9dde3', shopDeco);
+      poly([P(6.5, 0.8, 2.0), P(9.4, 0.8, 2.0), P(9.4, 3.4, 2.0), P(6.5, 3.4, 2.0)], '#c9ced6', shopDeco);
+      // AC unit
+      box(7.0, 1.2, 2.0, 0.7, 0.6, 0.35 * shopDeco, '#9aa1ab');
+    }
+  }
+
+  // --- canopy, pumps, car ---
+  const pil = easeOut(prog(t, 16.6, 17.7));
+  const roof = easeOut(prog(t, 17.6, 18.9));
+  const pumpA = backOut(prog(t, 19.6, 20.3)), pumpB = backOut(prog(t, 19.9, 20.6));
+  const pillars = [[1.6, 4.6], [5.4, 4.6], [1.6, 8.0], [5.4, 8.0]];
+  const PH = 2.6;
+  for (const [x, y] of pillars.slice(0, 2)) box(x, y, 0, 0.25, 0.25, PH * pil, '#e3e6ea');
+  drawIsland(5.0, pumpA, t);
+  drawCar(t);
+  drawIsland(7.4, pumpB, t);
+  for (const [x, y] of pillars.slice(2)) box(x, y, 0, 0.25, 0.25, PH * pil, '#e3e6ea');
+  if (roof > 0) {
+    const z = PH + (1 - roof) * 2.4;
+    box(1.2, 4.3, z, 4.85, 4.3, 0.38, '#f4f5f7', roof);
+    yRect(8.6, 1.2, 6.05, z + 0.04, z + 0.3, ORANGE, roof);
+    xRect(6.05, 4.3, 8.6, z + 0.04, z + 0.3, shade(ORANGE, 0.78), roof);
+    // lights under? keep simple: white top stripe
+  }
+
+  // --- price sign ---
+  const pole = easeOut(prog(t, 22.6, 23.3)), board = backOut(prog(t, 23.1, 23.8));
+  if (pole > 0) {
+    box(9.2, 7.8, 0, 0.2, 0.2, 2.2 * pole, '#9aa1ab');
+    if (board > 0) {
+      const bh = 1.35 * clamp(board, 0, 1.2);
+      box(8.55, 7.8, 2.0, 1.5, 0.22, bh, ORANGE);
+      if (board > 0.8) {
+        const a = clamp((board - 0.8) * 5);
+        yText(8.02, 8.55, 2.0 + bh - 0.12, 'SUPER', 30, '#ffffff', a, 1.5);
+        yText(8.02, 8.55, 2.0 + bh - 0.5, '1,79', 62, '#ffffff', a, 1.5);
+      }
+    }
+  }
+
+  // bushes
+  const bush = backOut(prog(t, 23.0, 23.6));
+  if (bush > 0) {
+    for (const [x, y] of [[0.3, 8.0], [9.0, 4.4], [0.3, 0.3]]) {
+      const p = P(x + 0.3, y + 0.3, 0.35 * bush);
+      ctx.fillStyle = '#3f7d3f'; ctx.beginPath(); ctx.arc(p[0], p[1], 15 * bush, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#56a052'; ctx.beginPath(); ctx.arc(p[0] - 4, p[1] - 5, 10 * bush, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+
+function drawTanks(t, depth) {
+  const tanks = [{ y: 1.35, a: 6.7, b: 8.2 }, { y: 2.6, a: 8.2, b: 9.7 }];
+  for (const tk of tanks) {
+    const k = easeInOut(prog(t, tk.a, tk.b));
+    if (k <= 0) continue;
+    const zBottom = lerp(4.5, -PD + 0.15, k);
+    const x = 1.35, w = 2.3, d = 0.95, h = 0.95;
+    box(x, tk.y, zBottom, w, d, h, '#3fa36a');
+    // white bands
+    yRect(tk.y + d, x + 0.35, x + 0.5, zBottom, zBottom + h, '#e8f3ec');
+    yRect(tk.y + d, x + w - 0.5, x + w - 0.35, zBottom, zBottom + h, '#e8f3ec');
+    // dome
+    box(x + w / 2 - 0.2, tk.y + d / 2 - 0.2, zBottom + h, 0.4, 0.4, 0.18, '#2f7d51');
+    // crane cable while lowering
+    if (k < 1) {
+      const top = P(x + w / 2, tk.y + d / 2, zBottom + h + 0.18);
+      ctx.strokeStyle = '#d7d9dd'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(top[0], top[1]); ctx.lineTo(top[0] - 20, 330); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(top[0], top[1]); ctx.lineTo(top[0] + 20, 330); ctx.stroke();
+    }
+  }
+}
+
+function drawIsland(y, k, t) {
+  if (k <= 0) return;
+  box(2.4, y, 0, 2.4, 0.42, 0.14 * clamp(k, 0, 1), '#d5d8dd');
+  const h = 1.25 * k;
+  box(3.35, y + 0.04, 0.14, 0.55, 0.34, h, '#e8452c');
+  if (k > 0.85) {
+    const a = clamp((k - 0.85) * 6);
+    yRect(y + 0.38, 3.43, 3.82, 0.14 + h * 0.62, 0.14 + h * 0.86, '#f2f4f6', a);
+    yRect(y + 0.38, 3.43, 3.82, 0.14 + h * 0.2, 0.14 + h * 0.5, shade('#e8452c', 0.6), a);
+    box(3.35, y + 0.04, 0.14 + h, 0.55, 0.34, 0.06, '#ffffff', a);
+  }
+}
+
+function drawCar(t) {
+  const k = easeOut(prog(t, 23.4, 25.4));
+  if (k <= 0) return;
+  const x = lerp(12.6, 3.0, k);
+  const al = clamp((12.6 - x) / 1.0);
+  const y = 5.85, w = 1.9, d = 0.95;
+  // wheels
+  for (const wx of [x + 0.3, x + w - 0.6]) { box(wx, y - 0.02, 0, 0.32, d + 0.04, 0.22, '#1d1f24', al); }
+  box(x, y, 0.12, w, d, 0.42, '#2f7de1', al);
+  box(x + 0.45, y + 0.08, 0.54, 0.95, d - 0.16, 0.34, '#4f95ec', al);
+  yRect(y + d - 0.08, x + 0.52, x + 1.32, 0.58, 0.82, '#bfe3fb', al);
+  xRect(x + 1.4, y + 0.14, y + d - 0.14, 0.58, 0.82, '#a8d6f6', al);
+  // headlights
+  xRect(x + w, y + 0.12, y + 0.3, 0.32, 0.42, '#fff6c8', al);
+  xRect(x + w, y + d - 0.3, y + d - 0.12, 0.32, 0.42, '#fff6c8', al);
+}
+
+// ---------- UI overlay ----------
+function drawUI(t) {
+  // header
+  const hIn = easeOut(prog(t, 0, 0.8));
+  ctx.save();
+  ctx.globalAlpha = hIn;
+  ctx.translate(0, (1 - hIn) * 20);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = `700 19px ${FONT}`;
+  ctx.letterSpacing = '4px';
+  ctx.fillText('ERKLÄRVIDEO', W / 2, 118);
+  ctx.letterSpacing = '0px';
+  ctx.font = `800 50px ${FONT}`;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('Wie wird eine', W / 2, 186);
+  ctx.fillStyle = ORANGE;
+  ctx.fillText('Tankstelle', W / 2 - 114, 246);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('gebaut?', W / 2 + 152, 246);
+  ctx.restore();
+
+  // progress segments
+  const segW = 74, gap = 10, total = STEPS.length * segW + (STEPS.length - 1) * gap;
+  let sx = (W - total) / 2;
+  ctx.globalAlpha = hIn;
+  STEPS.forEach((s, i) => {
+    const [a, b] = T[s.k];
+    const p = prog(t, a, b);
+    roundRect(sx, 286, segW, 7, 3.5); ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fill();
+    if (p > 0) { roundRect(sx, 286, Math.max(7, segW * p), 7, 3.5); ctx.fillStyle = ORANGE; ctx.fill(); }
+    sx += segW + gap;
+  });
+  ctx.globalAlpha = 1;
+
+  // step caption
+  const cur = STEPS.findIndex(s => t >= T[s.k][0] && t < T[s.k][1]);
+  if (cur >= 0) {
+    const s = STEPS[cur], [a, b] = T[s.k];
+    const al = Math.min(easeOut(prog(t, a, a + 0.4)), 1 - prog(t, b - 0.3, b));
+    const dy = (1 - easeOut(prog(t, a, a + 0.4))) * 24;
+    ctx.save(); ctx.globalAlpha = al; ctx.translate(0, dy); ctx.textAlign = 'center';
+    // pill
+    ctx.font = `800 20px ${FONT}`;
+    const label = `SCHRITT ${cur + 1} VON ${STEPS.length}`;
+    const lw = ctx.measureText(label).width + 36;
+    roundRect(W / 2 - lw / 2, 975, lw, 40, 20); ctx.fillStyle = ORANGE; ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.fillText(label, W / 2, 1002);
+    ctx.font = `800 44px ${FONT}`; ctx.fillStyle = '#ffffff';
+    ctx.fillText(s.title, W / 2, 1075);
+    ctx.font = `500 27px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    s.text.split('\n').forEach((ln, i) => ctx.fillText(ln, W / 2, 1122 + i * 38));
+    ctx.restore();
+  }
+  // intro caption
+  if (t < 2.5) {
+    const al = Math.min(easeOut(prog(t, 0.6, 1.2)), 1 - prog(t, 2.2, 2.5));
+    ctx.save(); ctx.globalAlpha = al; ctx.textAlign = 'center';
+    ctx.font = `500 30px ${FONT}`; ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.fillText('Am Anfang: eine leere Wiese.', W / 2, 1080);
+    ctx.restore();
+  }
+  // finale
+  if (t >= 22.5) {
+    const k = easeOut(prog(t, 25.0, 25.7));
+    ctx.save(); ctx.globalAlpha = k; ctx.textAlign = 'center';
+    ctx.translate(W / 2, 1060); ctx.scale(0.9 + 0.1 * backOut(prog(t, 25.0, 25.7)), 0.9 + 0.1 * backOut(prog(t, 25.0, 25.7)));
+    ctx.font = `800 64px ${FONT}`; ctx.fillStyle = '#ffffff';
+    ctx.fillText('Fertig!', 0, 0);
+    ctx.font = `600 30px ${FONT}`; ctx.fillStyle = ORANGE;
+    ctx.fillText('Jetzt kann getankt werden.', 0, 52);
+    ctx.restore();
+    const k0 = Math.min(easeOut(prog(t, 22.5, 22.9)), 1 - prog(t, 24.7, 25.0));
+    if (k0 > 0) {
+      ctx.save(); ctx.globalAlpha = k0; ctx.textAlign = 'center';
+      ctx.font = `800 44px ${FONT}`; ctx.fillStyle = '#ffffff';
+      ctx.fillText('Preisschild & erstes Auto', W / 2, 1075);
+      ctx.restore();
+    }
+  }
+  // final fade
+  const fo = prog(t, 26.4, 27);
+  if (fo > 0) { ctx.fillStyle = `rgba(16,17,21,${fo})`; ctx.fillRect(0, 0, W, H); }
+}
+
+window.renderAt = function (t) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // background
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#1b1d24'); bg.addColorStop(1, '#0f1014');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+  // camera
+  const zoom = lerp(0.9, 1.0, easeOut(prog(t, 0, 2.5))) + 0.04 * easeInOut(prog(t, 23, 27));
+  const cx = 360, cy = 640;
+  ctx.save();
+  ctx.translate(cx, cy); ctx.scale(zoom, zoom); ctx.translate(-cx, -cy);
+  drawScene(t);
+  ctx.restore();
+  drawUI(t);
+};
+window.DURATION = 27;
+document.fonts.load(`800 50px Inter`).then(() => { window.ready = true; renderAt(0); });
+</script>
+</body></html>
